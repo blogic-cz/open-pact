@@ -1109,7 +1109,10 @@ gpui_kit_assets::icon_assets!(
         Timer,
         Wifi,
         UserPlus,
-        X
+        X,
+        Send,
+        Clock,
+        Trash
     ]
 );
 
@@ -1907,7 +1910,29 @@ pub fn snapshot<V: Render + 'static>(
     theme: ThemeChoice,
     create: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
 ) {
-    shoot(Some((output, name)), width, height, theme, create);
+    shoot(
+        Some((output, name)),
+        width,
+        height,
+        theme,
+        create,
+        |_, _| {},
+    );
+}
+
+/// `snapshot`, with `act` run once the first frames are drawn, such as a click that opens a list.
+/// The view draws again after it, and the picture shows that frame.
+#[cfg(all(feature = "snapshot", target_os = "macos"))]
+pub fn snapshot_after<V: Render + 'static>(
+    output: &std::path::Path,
+    name: &str,
+    width: f32,
+    height: f32,
+    theme: ThemeChoice,
+    create: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    act: impl FnOnce(&mut Window, &mut App),
+) {
+    shoot(Some((output, name)), width, height, theme, create, act);
 }
 
 /// Draws the view of `create` in a headless window and returns its pixels.
@@ -1918,7 +1943,7 @@ pub fn snapshot_pixels<V: Render + 'static>(
     theme: ThemeChoice,
     create: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
 ) -> Shot {
-    shoot(None, width, height, theme, create)
+    shoot(None, width, height, theme, create, |_, _| {})
 }
 
 #[cfg(all(feature = "snapshot", target_os = "macos"))]
@@ -1928,6 +1953,7 @@ fn shoot<V: Render + 'static>(
     height: f32,
     theme: ThemeChoice,
     create: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    act: impl FnOnce(&mut Window, &mut App),
 ) -> Shot {
     use std::sync::Arc;
     let mut cx = HeadlessAppContext::with_platform(
@@ -1942,6 +1968,20 @@ fn shoot<V: Render + 'static>(
             cx.new(|cx| Root::new(view, window, cx))
         })
         .expect("snapshot window");
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            // What a frame asked for in the next one, such as a focus that moves.
+            window.simulate_next_frame(cx);
+        })
+        .expect("draw");
+    }
+    cx.update_window(handle.into(), |_, window, cx| act(window, cx))
+        .expect("act");
+    // A list that opened, or a panel that unfolded, finishes its motion before the picture.
+    cx.advance_clock(Duration::from_millis(600));
     for _ in 0..3 {
         cx.run_until_parked();
         cx.update_window(handle.into(), |_, window, cx| {
