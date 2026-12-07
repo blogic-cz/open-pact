@@ -2045,6 +2045,18 @@ impl std::fmt::Display for JobChanged {
 
 impl std::error::Error for JobChanged {}
 
+/// `schedule off --system` found no SYSTEM job of this home. It changed nothing.
+#[derive(Debug)]
+pub struct SystemJobRefused;
+
+impl std::fmt::Display for SystemJobRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This home has no SYSTEM job to remove. Nothing was changed.")
+    }
+}
+
+impl std::error::Error for SystemJobRefused {}
+
 /// The executable that a read of the job registration names. The registration does not depend on
 /// it: the id of the job comes from the home.
 fn probe_executable() -> PathBuf {
@@ -6579,9 +6591,9 @@ pub(crate) fn home_access(command: &Command) -> HomeAccess {
         },
         Command::Schedule { command } => match command {
             schedule::Command::On { dry_run: true, .. }
-            | schedule::Command::Off { dry_run: true } => HomeAccess::Reads,
+            | schedule::Command::Off { dry_run: true, .. } => HomeAccess::Reads,
             schedule::Command::On { dry_run: false, .. }
-            | schedule::Command::Off { dry_run: false } => HomeAccess::Writes,
+            | schedule::Command::Off { dry_run: false, .. } => HomeAccess::Writes,
             schedule::Command::Status | schedule::Command::Probe { .. } => HomeAccess::Reads,
             schedule::Command::Run { system: true, .. } => HomeAccess::Own,
             schedule::Command::Run { system: false, .. } => HomeAccess::Tick,
@@ -13656,7 +13668,10 @@ grace = "1d"
             },
         };
         let off = |dry_run| Command::Schedule {
-            command: schedule::Command::Off { dry_run },
+            command: schedule::Command::Off {
+                dry_run,
+                system: false,
+            },
         };
         let run_tick = |system| Command::Schedule {
             command: schedule::Command::Run {
@@ -13788,7 +13803,10 @@ grace = "1d"
                 },
             },
             Command::Schedule {
-                command: schedule::Command::Off { dry_run: false },
+                command: schedule::Command::Off {
+                    dry_run: false,
+                    system: false,
+                },
             },
             Command::Log {
                 command: LogCommand::Prove { index: None },
@@ -13851,7 +13869,10 @@ grace = "1d"
         let lock_file = home_lock::lock_path(&home);
         for command in [
             Command::Schedule {
-                command: schedule::Command::Off { dry_run: true },
+                command: schedule::Command::Off {
+                    dry_run: true,
+                    system: false,
+                },
             },
             Command::Uninstall {
                 dry_run: true,
@@ -14295,6 +14316,27 @@ grace = "1d"
             _legacy_folders: Default::default(),
         });
         context
+    }
+
+    #[tokio::test]
+    async fn a_scoped_schedule_off_refuses_a_user_job_and_keeps_the_owner_setting() {
+        let fixture = claim_fixture().await;
+        let _jobs = schedule::FakeJobs::always(schedule::fake_user_job(Some("registration-a")));
+        let mut config = DeviceConfig::load(&fixture.home).unwrap();
+        config.auto_send = true;
+        config.save(&fixture.home).unwrap();
+        let error = schedule::run(
+            &fixture.home,
+            schedule::Command::Off {
+                dry_run: false,
+                system: true,
+            },
+            std::path::Path::new("/fictional/open-pact-client"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.is::<crate::SystemJobRefused>(), "{error:#}");
+        assert!(DeviceConfig::load(&fixture.home).unwrap().auto_send);
     }
 
     #[test]
@@ -15689,7 +15731,10 @@ grace = "1d"
                 },
             },
             Command::Schedule {
-                command: schedule::Command::Off { dry_run: true },
+                command: schedule::Command::Off {
+                    dry_run: true,
+                    system: false,
+                },
             },
             Command::Log {
                 command: LogCommand::Head,
