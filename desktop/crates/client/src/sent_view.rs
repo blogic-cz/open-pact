@@ -141,6 +141,7 @@ impl AppView {
         let newest = data.sends.first().map(|send| send.destination.as_deref());
         if let Some(destination) = newest {
             let host = destination_text(w, destination);
+            let said = (w.sent.sent_to)(&host);
             page = page.child(
                 div()
                     .id("sent-to")
@@ -156,7 +157,9 @@ impl AppView {
                             .mt(px(2.))
                             .text_color(rgb(pal().ink_2)),
                     )
-                    .child(div().flex_1().min_w_0().child((w.sent.sent_to)(&host))),
+                    .child(div().flex_1().min_w_0().child(said.clone()))
+                    .probe("sent-to")
+                    .text(said),
             );
         }
         if data.damaged {
@@ -229,7 +232,9 @@ impl AppView {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let shown = this.sent.shown + PAGE;
                                 this.run(Operation::SentData(shown), cx);
-                            })),
+                            }))
+                            .probe("sent-older")
+                            .role("button"),
                         cx,
                     ),
                 ),

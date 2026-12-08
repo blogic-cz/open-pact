@@ -2175,28 +2175,29 @@ pub fn launch<V: Render + 'static>(
             None => (width, height, min_size),
         };
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        let opened = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(titlebar_options(name)),
-                    // The strip above owns the drag and the double click, so AppKit does not handle them too.
-                    app_owns_titlebar_drag: cfg!(target_os = "macos"),
-                    window_min_size: min_size.map(|(width, height)| size(px(width), px(height))),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    watch_appearance(window, cx);
-                    let view = create(window, cx);
-                    window_root(view, window, cx)
-                },
-            )
-            .expect("app window");
-        // The window exists now, so its real outer rectangle can be read.
-        #[cfg(windows)]
-        let _ = opened.update(cx, |_, window, _| fit_window_to_work_area(window));
-        #[cfg(not(windows))]
-        let _ = opened;
+        // GPUI opens the window in a task; a failure to open it still stops the app.
+        let opened = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(titlebar_options(name)),
+                // The strip above owns the drag and the double click, so AppKit does not handle them too.
+                app_owns_titlebar_drag: cfg!(target_os = "macos"),
+                window_min_size: min_size.map(|(width, height)| size(px(width), px(height))),
+                ..Default::default()
+            },
+            |window, cx| {
+                // Before the first frame, so the window never paints at its unfitted rectangle.
+                #[cfg(windows)]
+                fit_window_to_work_area(window);
+                watch_appearance(window, cx);
+                let view = create(window, cx);
+                window_root(view, window, cx)
+            },
+        );
+        cx.spawn(async move |_cx| {
+            opened.await.expect("app window");
+        })
+        .detach();
         cx.activate(true);
     });
 }
