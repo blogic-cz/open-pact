@@ -4205,6 +4205,7 @@ impl Render for AppView {
             .size_full()
             .flex()
             .flex_col()
+            .pt(px(runner::desktop::TOP_INSET))
             .bg(rgb(page_color))
             .text_color(rgb(pal().ink))
             .text_size(px(15.))
